@@ -17,6 +17,11 @@ use std::path::Path;
 /// A config larger than this is a mistake (or an attack on the 1 GB board).
 pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
+/// Maximum nesting depth accepted in the YAML->JSON conversion. Real configs
+/// nest a handful of levels; the cap also bounds conversion recursion on
+/// hostile input (a vault note is attacker-controlled input to the loader).
+const MAX_YAML_DEPTH: usize = 128;
+
 /// The config is unusable. `problems` lists every validation finding; it is
 /// empty for a structural failure (missing file, invalid YAML).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,11 +63,20 @@ impl Overrides {
 }
 
 /// Convert parsed YAML into the JSON value model the validators work on.
-/// Non-string keys are stringified; non-finite floats (which JSON cannot
-/// carry) become null so the validators reject them as "not a number".
-fn to_json(y: serde_yaml_ng::Value) -> Value {
+/// Scalar keys are stringified; non-finite floats (which JSON cannot carry)
+/// become null so the validators reject them as "not a number".
+///
+/// Non-scalar (sequence/mapping) keys are REJECTED, not stringified: config
+/// keys are field names, and stringifying a complex key recursively embeds
+/// its JSON text inside every ancestor's key text — with the value holding a
+/// second copy, sizes double per nesting level (a 86-byte fuzz input built
+/// 100 MB+ key strings; libfuzzer reported it as OOM).
+fn to_json(y: serde_yaml_ng::Value, depth: usize) -> YamlResult {
     use serde_yaml_ng::Value as Y;
-    match y {
+    if depth > MAX_YAML_DEPTH {
+        return Err(format!("YAML nesting deeper than {MAX_YAML_DEPTH} levels"));
+    }
+    Ok(match y {
         Y::Null => Value::Null,
         Y::Bool(b) => Value::Bool(b),
         Y::Number(n) => {
@@ -75,20 +89,31 @@ fn to_json(y: serde_yaml_ng::Value) -> Value {
             }
         }
         Y::String(s) => Value::String(s),
-        Y::Sequence(seq) => Value::Array(seq.into_iter().map(to_json).collect()),
+        Y::Sequence(seq) => {
+            Value::Array(seq.into_iter().map(|x| to_json(x, depth + 1)).collect::<YamlResult>()?)
+        }
         Y::Mapping(map) => {
             let mut out = Dict::new();
             for (k, v) in map {
+                let k = match k {
+                    Y::Tagged(tagged) => tagged.value,
+                    other => other,
+                };
                 let key = match k {
                     Y::String(s) => s,
-                    other => text(&to_json(other)),
+                    Y::Null => String::new(),
+                    Y::Bool(b) => b.to_string(),
+                    Y::Number(n) => text(&to_json(Y::Number(n), depth + 1)?),
+                    Y::Sequence(_) | Y::Mapping(_) | Y::Tagged(_) => {
+                        return Err("non-scalar YAML mapping key (config keys must be field names)".to_string());
+                    }
                 };
-                out.insert(key, to_json(v));
+                out.insert(key, to_json(v, depth + 1)?);
             }
             Value::Object(out)
         }
-        Y::Tagged(tagged) => to_json(tagged.value),
-    }
+        Y::Tagged(tagged) => to_json(tagged.value, depth + 1)?,
+    })
 }
 
 /// Result of [`parse_yaml`]: the raw document or the parser's message.
@@ -96,7 +121,8 @@ pub type YamlResult = Result<Value, String>; // audit-allow: public API consumed
 
 /// Parse YAML text into the raw JSON-model document.
 pub fn parse_yaml(text: &str) -> YamlResult {
-    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text).map(to_json).map_err(|e| e.to_string())
+    let parsed = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text).map_err(|e| e.to_string())?;
+    to_json(parsed, 0)
 }
 
 /// Load and validate the config file at `path`, applying the environment's
