@@ -90,8 +90,7 @@ fn to_json(y: serde_yaml_ng::Value, depth: usize) -> YamlResult {
         }
         Y::String(s) => Value::String(s),
         Y::Sequence(seq) => {
-            let items: Vec<Value> =
-                seq.into_iter().map(|x| to_json(x, depth + 1)).collect::<Result<_, _>>()?;
+            let items: Vec<Value> = seq.into_iter().map(|x| to_json(x, depth + 1)).collect::<Result<_, _>>()?;
             Value::Array(items)
         }
         Y::Mapping(map) => {
