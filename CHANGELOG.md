@@ -3,6 +3,13 @@
 All notable changes to **p2soc** (the SOC video-wall kiosk). Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project is pre-1.0.
 
+## [0.1.1](https://github.com/s-b-repo/p2soc/compare/v0.1.0...v0.1.1) (2026-12-13)
+
+
+### Documentation
+
+* add a no-warranty and authorized-use disclaimer ([0d90d99](https://github.com/s-b-repo/p2soc/commit/0d90d99d1f7136c3b489aeb78ef5915b9101607c))
+
 ## [Unreleased]
 
 ### Release-readiness pass (Pi-5 / aarch64, pure-Python vault, packaged release)
