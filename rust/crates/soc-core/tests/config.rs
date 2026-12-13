@@ -625,3 +625,24 @@ fn single_plain_vpn_stays_a_legacy_block() {
     let named = to_yaml(&ok(&with_panel(&format!("vpns:\n  - {{{FORTI}, name: site-a}}\n"))));
     assert!(named.contains("vpns:") && named.contains("name: site-a"), "{named}");
 }
+
+/// Regression (libFuzzer OOM artifact `oom-25f1a85`): nested complex keys
+/// (`? ? ? ...`) made the YAML->JSON conversion stringify keys recursively,
+/// doubling the key-string size per nesting level until OOM. Non-scalar keys
+/// must be rejected promptly instead. This test completing at all — well
+/// within the suite's time/memory budget — is the assertion.
+#[test]
+fn nested_complex_keys_are_rejected_not_expanded() {
+    let hostile = "? ? ? ? ?  ? ? ? ? ? ?  ?   ? ? ? ?  ? ? ? ? ? ?  ?  - ? ? ? ? ?  ? - ? ? ? ? ?  ? ? ?";
+    assert!(load(hostile).is_err(), "non-scalar keys must be an error");
+    // A mapping used as a key anywhere in the document is likewise rejected.
+    assert!(load("? {a: 1}\n: 2\n").is_err());
+}
+
+/// Control: scalar keys (the only kind real configs use) still load fine,
+/// including numeric/bool keys stringified the way they always were.
+#[test]
+fn scalar_keys_still_load() {
+    let _ = load("display:\n  width: 1920\n  height: 1080\n");
+    assert!(load("1920: x\n").is_ok(), "numeric scalar key must stringify and load");
+}
